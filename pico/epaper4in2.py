@@ -2,6 +2,7 @@
 import time
 from machine import Pin
 
+
 class EPD:
     def __init__(self, spi, cs, dc, rst, busy):
         self.spi = spi
@@ -12,13 +13,13 @@ class EPD:
         self.cs.value(1)
         self.dc.value(1)
 
-    def wait_until_idle(self):
+    def wait_until_idle(self, timeout_ms=20000):
         time.sleep_ms(10)
-        timeout = 0
+        elapsed = 0
         while self.busy.value() == 1:  # Rev2.1は Busy=1 で処理中
             time.sleep_ms(100)
-            timeout += 1
-            if timeout > 200: # 20秒でタイムアウト
+            elapsed += 100
+            if elapsed >= timeout_ms:
                 print("  [!] Busy timeout")
                 break
 
@@ -48,12 +49,12 @@ class EPD:
         self.wait_until_idle()
 
         # =========================================================================
-        # ★ ここからが Rev2.1 専用の初期化コマンド（かすれ解決の要）
+        # ★ Rev2.1 専用の初期化コマンド（かすれ解決の要）
         # =========================================================================
-        
+
         # Display update control (V2用電圧・波形設定)
-        self.send_command(0x21) 
-        self.send_data(0x40)    # 旧式は0x00だが、Rev2.1は 0x40 が必須
+        self.send_command(0x21)
+        self.send_data(0x40)  # 旧式は0x00だが、Rev2.1は 0x40 が必須
         self.send_data(0x00)
 
         # Border Waveform Control (フチの波形設定)
@@ -82,12 +83,12 @@ class EPD:
         self.send_command(0x4F)
         self.send_data(0x00)
         self.send_data(0x00)
-        
+
         self.wait_until_idle()
 
     def display(self, image):
-        # ラズパイ側で完璧なデータを作成済なので、そのまま流し込む
-        self.send_command(0x24) # Write RAM (B/W)
+        # サーバー側で作成済の1bit RAWデータ(15000バイト)をそのまま流し込む
+        self.send_command(0x24)  # Write RAM (B/W)
         self.dc.value(1)
         self.cs.value(0)
         self.spi.write(image)
@@ -100,5 +101,14 @@ class EPD:
         self.wait_until_idle()
 
     def sleep(self):
-        self.send_command(0x10) # DEEP_SLEEP_MODE
+        self.send_command(0x10)  # DEEP_SLEEP_MODE
         self.send_data(0x01)
+        time.sleep_ms(100)  # コマンド反映を待ってからスリープへ移行
+
+    def power_off_pins(self):
+        """ディープスリープ中のリーク電流を抑えるため制御ピンを落とす"""
+        self.cs.value(0)
+        self.dc.value(0)
+        self.rst.value(0)
+        # BUSYの内部プルアップを解除
+        self.busy.init(Pin.IN, None)

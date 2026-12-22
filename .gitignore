@@ -2,6 +2,18 @@
 pico/secrets.py
 config.json
 
+# 実行時・環境ファイル
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.log
+*.tmp
+
+# 個人用ペルソナ（idle.txt のみ公開）
+prompts/*
+!prompts/idle.txt
+
 # OS固有の隠しファイル
 .DS_Store
 Thumbs.db
