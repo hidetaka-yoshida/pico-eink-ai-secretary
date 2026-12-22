@@ -1,5 +1,6 @@
 # 秘密情報・本番設定ファイル
 pico/secrets.py
+pico/*.uf2
 config.json
 
 # 実行時・環境ファイル
@@ -13,6 +14,9 @@ __pycache__/
 # 個人用ペルソナ（idle.txt のみ公開）
 prompts/*
 !prompts/idle.txt
+
+# ローカル検証用スクリプト
+test/
 
 # OS固有の隠しファイル
 .DS_Store
