@@ -20,6 +20,7 @@ def get_all_locations_weather(api_key, locations, mode="today", now=None):
 
     label = "今日" if mode == "today" else "明日"
     weather_reports = []
+    logger.info("天気取得開始: mode=%s (%d拠点)", mode, len(locations))
 
     for info in locations.values():
         endpoint = "weather" if mode == "today" else "forecast"
@@ -58,11 +59,12 @@ def get_all_locations_weather(api_key, locations, mode="today", now=None):
             logger.warning("天気取得失敗 (%s): %s", info["name"], e)
             weather_reports.append(f"・{info['name']}: 接続失敗")
 
+    logger.info("天気取得完了: mode=%s", mode)
     return f"【{label}の天気】\n" + "\n".join(weather_reports)
 
 
-def get_calendar(ical_url, mode="today", now=None):
-    """iCalカレンダーから予定を取得（終日予定の重複バグ対策済み）"""
+def get_calendar(ical_url, mode="today", now=None, timeout=10):
+    """iCalカレンダーから予定を取得（タイムアウト・終日予定の重複バグ対策済み）"""
     now_jst = now or datetime.now(JST)
     target_date = now_jst.date()
     if mode == "tomorrow":
@@ -72,8 +74,12 @@ def get_calendar(ical_url, mode="today", now=None):
     search_start = datetime.combine(target_date - timedelta(days=1), datetime.min.time()).replace(tzinfo=JST)
     search_end = datetime.combine(target_date + timedelta(days=1), datetime.max.time()).replace(tzinfo=JST)
 
+    logger.info("カレンダー取得開始: mode=%s", mode)
     try:
-        evts = events(ical_url, start=search_start, end=search_end)
+        response = requests.get(ical_url, timeout=timeout)
+        response.raise_for_status()
+        evts = events(string_content=response.content, start=search_start, end=search_end)
+        logger.info("カレンダー取得完了: %d件", len(evts) if evts else 0)
         if not evts:
             return f"{label}の予定は特になし。"
 
@@ -105,14 +111,18 @@ def get_calendar(ical_url, mode="today", now=None):
         return f"カレンダーの取得に失敗しました: {e}"
 
 
-def get_news_headlines(news_rss_url, limit=1):
+def get_news_headlines(news_rss_url, limit=1, timeout=10):
     """GoogleニュースRSSから最新の見出しを取得し整形する"""
+    logger.info("ニュース取得開始")
     try:
-        feed = feedparser.parse(news_rss_url)
+        response = requests.get(news_rss_url, timeout=timeout)
+        response.raise_for_status()
+        feed = feedparser.parse(response.content)
         headlines = []
         for entry in feed.entries[:limit]:
             title = entry.title.split(" - ")[0]
             headlines.append(f"・{title}")
+        logger.info("ニュース取得完了: %d件", len(headlines))
         return "\n".join(headlines) if headlines else "特筆すべき世相の変化は見当たりません。"
     except Exception as e:
         logger.warning("ニュース取得失敗: %s", e)
@@ -129,6 +139,7 @@ def get_jre_all_status():
         )
     }
 
+    logger.info("鉄道運行情報取得開始")
     try:
         response = requests.get(url, headers=headers, timeout=10)
         response.raise_for_status()
@@ -152,6 +163,7 @@ def get_jre_all_status():
             if "平常" not in status_text and "お知らせ" not in status_text:
                 trouble_details.append(f"・{line_name}：{status_text}")
 
+        logger.info("鉄道運行情報取得完了: 遅延等%d件", len(trouble_details))
         if not trouble_details:
             return "JR東日本管内、全ての鉄路は平常運転です。"
 

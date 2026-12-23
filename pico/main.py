@@ -27,6 +27,7 @@ NTP_HOST = "ntp.nict.jp"
 
 LAST_SLOT_FILE = "last_slot.txt"
 LAST_ETAG_FILE = "last_etag.txt"
+SLEEP_FLAG_FILE = "sleep_flag.txt"
 
 # ピンアサイン (Waveshare 4.2inch Rev2.1)
 PIN_SCK = 10
@@ -82,6 +83,7 @@ def shutdown_wifi(wlan):
 
 def enter_deepsleep(sleep_ms, wlan=None, led=None):
     """周辺回路とWi-Fiを完全に落としてからディープスリープへ移行"""
+    write_state(SLEEP_FLAG_FILE, "1")
     if led is not None:
         try:
             led.value(0)
@@ -258,7 +260,13 @@ def calc_next_sleep_sec(tm, schedules):
 
 def main():
     led = machine.Pin("LED", machine.Pin.OUT)
-    is_cold_boot = machine.reset_cause() != machine.DEEPSLEEP_RESET
+    deepsleep_const = getattr(machine, "DEEPSLEEP_RESET", None)
+    woke_from_flag = read_state(SLEEP_FLAG_FILE) == "1"
+    if woke_from_flag:
+        write_state(SLEEP_FLAG_FILE, "0")
+    is_cold_boot = not woke_from_flag and (
+        deepsleep_const is None or machine.reset_cause() != deepsleep_const
+    )
 
     if is_cold_boot:
         print("コールドブート起動！ 5秒以内にStopを押せば中断できます...")

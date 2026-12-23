@@ -38,6 +38,7 @@ def main():
     persona_prompt = persona_config["prompt"]
 
     mode = judge_time_slot(now)
+    logger.info("--- %s / Running Mode: %s ---", today_label, mode)
     if mode == "morning":
         user_prompt = build_morning_prompt(config, current_loc_name, now=now)
     elif mode == "afternoon":
@@ -52,10 +53,14 @@ def main():
 形式: <text_body>タグで囲むこと。Markdown不可。
 """
 
-    report = ask_ai(model_name, system_setting, user_prompt)
+    report = ask_ai(
+        model_name,
+        system_setting,
+        user_prompt,
+        timeout_sec=config.get("llm_timeout_sec", 1800),
+        max_tokens=config.get("llm_max_tokens", 512),
+    )
 
-    logger.info("--- %s ---", today_label)
-    logger.info("--- Running Mode: %s ---", mode)
     print(report)
 
     output_dir = Path(config["output_dir"])
