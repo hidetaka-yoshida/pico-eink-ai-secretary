@@ -260,13 +260,20 @@ def calc_next_sleep_sec(tm, schedules):
 
 def main():
     led = machine.Pin("LED", machine.Pin.OUT)
-    deepsleep_const = getattr(machine, "DEEPSLEEP_RESET", None)
+    # 起動確認用に一瞬だけ点灯（通電しているか目視判別できるようにする）
+    led.value(1)
+    time.sleep_ms(100)
+    led.value(0)
+
+    cause = machine.reset_cause()
+    pwron_const = getattr(machine, "PWRON_RESET", 1)
     woke_from_flag = read_state(SLEEP_FLAG_FILE) == "1"
     if woke_from_flag:
         write_state(SLEEP_FLAG_FILE, "0")
-    is_cold_boot = not woke_from_flag and (
-        deepsleep_const is None or machine.reset_cause() != deepsleep_const
-    )
+
+    # 電源の抜き差し(PWRON_RESET)なら sleep_flag.txt が残っていても必ずコールドブート扱い
+    is_cold_boot = (cause == pwron_const) or (not woke_from_flag)
+    print(f"reset_cause={cause} woke_from_flag={woke_from_flag} is_cold_boot={is_cold_boot}")
 
     if is_cold_boot:
         print("コールドブート起動！ 5秒以内にStopを押せば中断できます...")
