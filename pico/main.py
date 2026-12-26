@@ -21,6 +21,7 @@ IMAGE_SIZE = 15000  # 400 x 300 / 8 bytes
 MAX_SLEEP_SEC = 3600  # LPOSC誤差対策で最大1時間ごとに分割スリープ
 EARLY_WAKE_SEC = 180  # 予定時刻の3分前から早起きとみなす
 UPDATE_WINDOW_SEC = 600  # 予定時刻から10分以内を更新対象とする
+WAKE_TOLERANCE_SEC = 180  # 起床予定時刻との差が±3分超なら手動電源再投入とみなす
 WIFI_TIMEOUT_SEC = 20
 HTTP_TIMEOUT_SEC = 15
 NTP_HOST = "ntp.nict.jp"
@@ -81,9 +82,12 @@ def shutdown_wifi(wlan):
     time.sleep_ms(100)
 
 
-def enter_deepsleep(sleep_ms, wlan=None, led=None):
+def enter_deepsleep(sleep_ms, wlan=None, led=None, expected_wake_epoch=None):
     """周辺回路とWi-Fiを完全に落としてからディープスリープへ移行"""
-    write_state(SLEEP_FLAG_FILE, "1")
+    if expected_wake_epoch is not None:
+        write_state(SLEEP_FLAG_FILE, str(int(expected_wake_epoch)))
+    else:
+        write_state(SLEEP_FLAG_FILE, "retry")
     if led is not None:
         try:
             led.value(0)
@@ -266,24 +270,20 @@ def main():
     led.value(0)
 
     cause = machine.reset_cause()
-    pwron_const = getattr(machine, "PWRON_RESET", 1)
-    woke_from_flag = read_state(SLEEP_FLAG_FILE) == "1"
-    if woke_from_flag:
-        write_state(SLEEP_FLAG_FILE, "0")
+    sleep_state = read_state(SLEEP_FLAG_FILE)
+    if sleep_state:
+        write_state(SLEEP_FLAG_FILE, "")
+    print(f"reset_cause={cause} sleep_state='{sleep_state}'")
 
-    # 電源の抜き差し(PWRON_RESET)なら sleep_flag.txt が残っていても必ずコールドブート扱い
-    is_cold_boot = (cause == pwron_const) or (not woke_from_flag)
-    print(f"reset_cause={cause} woke_from_flag={woke_from_flag} is_cold_boot={is_cold_boot}")
-
-    if is_cold_boot:
+    # スリープ記録がない初回起動・クラッシュ復帰時のみ5秒点滅（Thonny中断用）
+    if sleep_state == "":
         print("コールドブート起動！ 5秒以内にStopを押せば中断できます...")
         for _ in range(10):
             led.toggle()
             time.sleep(0.5)
         led.value(0)
     else:
-        led.value(0)
-        print("ディープスリープ復帰")
+        print("スリープからの起動")
 
     # 1. Wi-Fi接続
     wlan = connect_wifi(secrets["ssid"], secrets["password"])
@@ -293,16 +293,31 @@ def main():
     # 2. 時刻同期
     try:
         tm = sync_time()
+        now_epoch = time.time()
         print(f"現在時刻(JST): {tm[0]:04d}/{tm[1]:02d}/{tm[2]:02d} {tm[3]:02d}:{tm[4]:02d}:{tm[5]:02d}")
     except Exception as e:
         print("時刻同期失敗:", e)
         enter_deepsleep(300 * 1000, wlan=wlan, led=led)
 
-    # 3. 更新判定
+    # 3. 起動種別の判定（reset_causeに依存せず、起床予定時刻とのズレで判別）
+    if sleep_state == "":
+        is_manual_boot = True
+    elif sleep_state == "retry":
+        is_manual_boot = False
+    else:
+        try:
+            expected_epoch = int(sleep_state)
+            delta = abs(now_epoch - expected_epoch)
+            is_manual_boot = delta > WAKE_TOLERANCE_SEC
+            print(f"起床予定時刻との差: {delta}秒 (manual={is_manual_boot})")
+        except ValueError:
+            is_manual_boot = True
+
+    # 4. 更新判定
     action, slot_key, wait_sec = evaluate_schedule(tm, SCHEDULES)
 
-    if is_cold_boot:
-        print("初回起動/リセットのため強制更新を実行します")
+    if is_manual_boot:
+        print("初回起動/手動再投入のため強制更新を実行します")
         should_update = True
         force_update = True
     elif action == "wait_early":
@@ -313,7 +328,13 @@ def main():
             force_update = False
         else:
             # Wi-Fiを切って目標時刻の2秒後まで再スリープ（電力節約）
-            enter_deepsleep((wait_sec + 2) * 1000, wlan=wlan, led=led)
+            retry_sleep_sec = wait_sec + 2
+            enter_deepsleep(
+                retry_sleep_sec * 1000,
+                wlan=wlan,
+                led=led,
+                expected_wake_epoch=time.time() + retry_sleep_sec,
+            )
     elif action == "update":
         last_slot = read_state(LAST_SLOT_FILE)
         if slot_key and slot_key == last_slot:
@@ -327,7 +348,7 @@ def main():
         should_update = False
         force_update = False
 
-    # 4. 画像取得と描画（取得成功時のみE-inkを初期化）
+    # 5. 画像取得と描画（取得成功時のみE-inkを初期化）
     if should_update:
         img_data, etag, not_modified = fetch_image(SERVER_URL, force_update=force_update)
         if img_data is not None:
@@ -342,9 +363,14 @@ def main():
         elif not_modified and slot_key:
             write_state(LAST_SLOT_FILE, slot_key)
 
-    # 5. 次回スリープ計算と完全シャットダウン
+    # 6. 次回スリープ計算と完全シャットダウン
     sleep_sec = calc_next_sleep_sec(tm, SCHEDULES)
-    enter_deepsleep(sleep_sec * 1000, wlan=wlan, led=led)
+    enter_deepsleep(
+        sleep_sec * 1000,
+        wlan=wlan,
+        led=led,
+        expected_wake_epoch=time.time() + sleep_sec,
+    )
 
 
 if __name__ == "__main__":
