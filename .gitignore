@@ -10,6 +10,7 @@ __pycache__/
 *.pyc
 *.log
 *.tmp
+output/
 
 # 個人用ペルソナ（idle.txt のみ公開）
 prompts/*

@@ -12,9 +12,16 @@ EINK_HEIGHT = 300
 
 
 def extract_text_body(raw_text):
-    """<text_body>...</text_body> タグ内の本文を抽出する"""
+    """<text_body>...</text_body> タグ内の本文を抽出する（閉じタグ欠落にも対応）"""
     match = re.search(r"<text_body>(.*?)</text_body>", raw_text, re.DOTALL)
-    return match.group(1).strip() if match else raw_text.strip()
+    if match:
+        return match.group(1).strip()
+
+    # 閉じタグが欠落している場合は開きタグ以降を採用する
+    if "<text_body>" in raw_text:
+        return raw_text.split("<text_body>", 1)[1].replace("</text_body>", "").strip()
+
+    return raw_text.replace("</text_body>", "").strip()
 
 
 def wrap_text_by_pixel_width(text, draw, font, max_width):

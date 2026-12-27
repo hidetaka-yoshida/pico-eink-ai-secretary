@@ -1,0 +1,6 @@
+requests
+ollama
+feedparser
+beautifulsoup4
+icalevents
+pillow
